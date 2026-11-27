@@ -20,10 +20,14 @@ import { join } from 'node:path';
 const botDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-mkdirSync(outputDir, { recursive: true });
+// Hand the post in: copy POST.json, unchanged, to the output directory.
+function handInPost(): void {
+  mkdirSync(outputDir, { recursive: true });
+  copyFileSync(join(botDir, 'POST.json'), join(outputDir, 'POST.json'));
+}
 
 try {
-  copyFileSync(join(botDir, 'POST.json'), join(outputDir, 'POST.json'));
+  handInPost();
 } catch (err) {
   console.error(`could not copy POST.json from ${botDir}: ${(err as Error).message}`);
   process.exit(1);

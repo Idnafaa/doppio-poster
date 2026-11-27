@@ -20,56 +20,66 @@ WHITE = (0xFF, 0xFF, 0xFF)
 INK_SOFT = (0x5A, 0x4E, 0x74)  # soft purple-grey for body text
 
 
-def font(name, size):
+def load_font(name, size):
+    """Load one of the bundled Outfit faces at the given pixel size."""
     return ImageFont.truetype(os.path.join(FONTS, name), size)
 
 
 def render_logo(height_px):
-    """Render official logo from SVG viewBox 0 0 330 100 at given height."""
-    S = 8  # supersample within logo render
+    """Render the official logo from the brief's SVG (viewBox 0 0 330 100).
+
+    The mark is three overlapping discs: purple at (42, 46) r=26, orange at
+    (62, 58) r=22, and peach on the same centre as the orange, clipped to the
+    purple disc. The wordmark follows in Outfit 700 with the second 'p' orange.
+    Everything is drawn supersampled and shrunk with LANCZOS at the end.
+    """
+    S = 8  # supersample factor inside the logo render
     W, H = 330 * S, 100 * S
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
 
-    def circle(cx, cy, r, fill, target=None):
-        dr = ImageDraw.Draw(target or img)
-        dr.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=fill + (255,))
+    def disc(cx, cy, r, colour, target=None):
+        canvas = ImageDraw.Draw(target if target is not None else img)
+        box = [(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S]
+        canvas.ellipse(box, fill=colour + (255,))
 
-    # circle 1: purple
-    circle(42, 46, 26, PURPLE)
-    # circle 2: orange
-    circle(62, 58, 22, ORANGE)
-    # circle 3: peach, clipped by circle 1
-    peach = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    circle(62, 58, 22, PEACH, target=peach)
-    mask = Image.new("L", (W, H), 0)
-    md = ImageDraw.Draw(mask)
-    md.ellipse([(42 - 26) * S, (46 - 26) * S, (42 + 26) * S, (46 + 26) * S], fill=255)
-    img.paste(peach, (0, 0), Image.composite(peach, Image.new("RGBA", (W, H), (0, 0, 0, 0)), mask))
+    disc(42, 46, 26, PURPLE)   # back disc
+    disc(62, 58, 22, ORANGE)   # front disc
+    # peach disc, same centre as the orange one, clipped by the purple disc
+    peach_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    disc(62, 58, 22, PEACH, target=peach_layer)
+    clip = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(clip).ellipse(
+        [(42 - 26) * S, (46 - 26) * S, (42 + 26) * S, (46 + 26) * S], fill=255)
+    blank = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    img.paste(peach_layer, (0, 0), Image.composite(peach_layer, blank, clip))
 
-    # wordmark: "Doppio", Outfit 700, size 50, baseline y=68, x=100; 2nd 'p' orange
-    f = font("Outfit-Bold.ttf", 50 * S)
-    d = ImageDraw.Draw(img)
-    x = 100 * S
-    y = 68 * S
-    for seg, col in [("Dop", PURPLE), ("p", ORANGE), ("io", PURPLE)]:
-        d.text((x, y), seg, font=f, fill=col + (255,), anchor="ls")
-        x += d.textlength(seg, font=f)
-    img = img.resize((int(330 * height_px / 100), height_px), Image.LANCZOS)
-    return img
+    # wordmark: "Doppio" in Outfit 700 at size 50, baseline y=68 starting at
+    # x=100, drawn in three runs so the second 'p' can be orange
+    wordmark = load_font("Outfit-Bold.ttf", 50 * S)
+    pen = ImageDraw.Draw(img)
+    cursor_x = 100 * S
+    baseline_y = 68 * S
+    for run_text, run_colour in [("Dop", PURPLE), ("p", ORANGE), ("io", PURPLE)]:
+        pen.text((cursor_x, baseline_y), run_text, font=wordmark,
+                 fill=run_colour + (255,), anchor="ls")
+        cursor_x += pen.textlength(run_text, font=wordmark)
+    target_w = int(330 * height_px / 100)
+    return img.resize((target_w, height_px), Image.LANCZOS)
 
 
-def wrap(draw, text, fnt, max_w):
-    words, lines, cur = text.split(), [], ""
-    for w in words:
-        t = (cur + " " + w).strip()
-        if draw.textlength(t, font=fnt) <= max_w:
-            cur = t
+def wrap_text(draw, text, fnt, max_w):
+    """Greedy word wrap: split text into lines no wider than max_w."""
+    lines = []
+    current = ""
+    for word in text.split():
+        trial = (current + " " + word).strip()
+        if draw.textlength(trial, font=fnt) <= max_w:
+            current = trial
         else:
-            lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
@@ -82,33 +92,37 @@ def main():
     def sc(v):
         return int(v * SS)
 
-    # decorative soft circles top-right / bottom-left (brand colours, subtle)
-    d.ellipse([sc(1330), sc(-190), sc(1790), sc(270)], fill=PEACH + (70,))
-    d.ellipse([sc(1420), sc(-120), sc(1700), sc(160)], fill=ORANGE + (45,))
-    d.ellipse([sc(-170), sc(700), sc(130), sc(1000)], fill=PEACH + (55,))
+    # decorative soft circles in the corners (brand colours, low alpha)
+    corner_discs = [
+        ((1330, -190, 1790, 270), PEACH + (70,)),
+        ((1420, -120, 1700, 160), ORANGE + (45,)),
+        ((-170, 700, 130, 1000), PEACH + (55,)),
+    ]
+    for (x0, y0, x1, y1), colour in corner_discs:
+        d.ellipse([sc(x0), sc(y0), sc(x1), sc(y1)], fill=colour)
 
-    # logo top-left
+    # logo, top-left
     logo = render_logo(sc(96))
     img.paste(logo, (sc(84), sc(58)), logo)
 
-    # eyebrow
+    # eyebrow line above the headline
     d.text((sc(88), sc(218)), "AI NOTE TAKER  •  MEETINGS, CLASSES & CALLS",
-           font=font("Outfit-SemiBold.ttf", sc(25)), fill=ORANGE)
+           font=load_font("Outfit-SemiBold.ttf", sc(25)), fill=ORANGE)
 
-    # headline
-    hf = font("Outfit-ExtraBold.ttf", sc(96))
-    d.text((sc(84), sc(262)), "Every meeting,", font=hf, fill=PURPLE)
-    d.text((sc(84), sc(376)), "perfectly noted.", font=hf, fill=ORANGE)
+    # headline, two lines: purple, then orange
+    headline_font = load_font("Outfit-ExtraBold.ttf", sc(96))
+    d.text((sc(84), sc(262)), "Every meeting,", font=headline_font, fill=PURPLE)
+    d.text((sc(84), sc(376)), "perfectly noted.", font=headline_font, fill=ORANGE)
 
-    # subline
-    sf = font("Outfit-Regular.ttf", sc(31))
+    # subline paragraph, wrapped to the text column (facts from the brief only)
+    sub_font = load_font("Outfit-Regular.ttf", sc(31))
     sub = ("Doppio transcribes and summarises in 60+ languages — even when people "
            "switch languages mid-sentence, like Bangla + English. No bot joins, "
            "and your audio is never stored.")
-    y = sc(512)
-    for line in wrap(d, sub, sf, sc(1420)):
-        d.text((sc(88), y), line, font=sf, fill=INK_SOFT)
-        y += sc(44)
+    line_y = sc(512)
+    for line in wrap_text(d, sub, sub_font, sc(1420)):
+        d.text((sc(88), line_y), line, font=sub_font, fill=INK_SOFT)
+        line_y += sc(44)
 
     # feature chips (2 rows x 3)
     chips = [
@@ -119,28 +133,25 @@ def main():
         "Ask Doppio — timestamped answers",
         "Free: 2 hours/month, no card",
     ]
-    cf = font("Outfit-Medium.ttf", sc(25))
-    positions = [(88, 668), (560, 668), (1010, 668), (88, 736), (560, 736), (1010, 736)]
-    # variable widths: measure each chip
-    xy = []
-    col_x = [88, 520, 1042]
-    for i, chip in enumerate(chips):
-        row, col = divmod(i, 3)
-        xy.append((col_x[col], 664 + row * 66))
-    for (cx, cy), chip in zip(xy, chips):
-        tw = d.textlength(chip, font=cf)
-        w = tw + sc(58)
-        d.rounded_rectangle([sc(cx), sc(cy), sc(cx) + w, sc(cy + 50)],
-                            radius=sc(25), fill=WHITE, outline=(0xDD, 0xD3, 0xE4, 255), width=sc(2))
+    chip_font = load_font("Outfit-Medium.ttf", sc(25))
+    chip_outline = (0xDD, 0xD3, 0xE4, 255)
+    column_x = [88, 520, 1042]  # left edge of each of the three chip columns
+    for index, chip in enumerate(chips):
+        row, col = divmod(index, 3)
+        cx, cy = column_x[col], 664 + row * 66
+        # each chip is only as wide as its text plus padding
+        chip_w = d.textlength(chip, font=chip_font) + sc(58)
+        d.rounded_rectangle([sc(cx), sc(cy), sc(cx) + chip_w, sc(cy + 50)],
+                            radius=sc(25), fill=WHITE, outline=chip_outline, width=sc(2))
         d.ellipse([sc(cx + 18), sc(cy + 19), sc(cx + 30), sc(cy + 31)], fill=ORANGE)
-        d.text((sc(cx + 42), sc(cy + 10)), chip, font=cf, fill=PURPLE)
+        d.text((sc(cx + 42), sc(cy + 10)), chip, font=chip_font, fill=PURPLE)
 
-    # CTA bar
+    # CTA bar along the bottom, with the Pro-only MCP note beside it
     d.rounded_rectangle([sc(84), sc(806), sc(1080), sc(872)], radius=sc(33), fill=PURPLE)
     d.text((sc(118), sc(822)), "Try Doppio free  →  heydoppio.com",
-           font=font("Outfit-Bold.ttf", sc(30)), fill=WHITE)
+           font=load_font("Outfit-Bold.ttf", sc(30)), fill=WHITE)
     d.text((sc(1112), sc(824)), "MCP for Claude, ChatGPT & Gemini on Pro and up",
-           font=font("Outfit-Regular.ttf", sc(21)), fill=INK_SOFT)
+           font=load_font("Outfit-Regular.ttf", sc(21)), fill=INK_SOFT)
 
     img = img.resize((1600, 900), Image.LANCZOS)
     out = os.path.join(HERE, "poster.png")
